@@ -1,0 +1,607 @@
+---
+title: "Song Duration, Spotify Popularity, and Billboard Chart Performance"
+author: "Rajeev Eaga and Arunim Goyal"
+date: today
+format:
+  dashboard:
+    theme: default
+    embed-resources: true
+execute:
+  echo: true
+---
+
+# Introduction
+
+## Row {height=45%}
+
+::: {.card title="Introduction"}
+
+The advent of music streaming has impacted how music fans discover and consume music. One of the most common claims is that songs are now shorter because shorter songs could prompt more songs to be played. Our study aims to determine whether there is an association between song duration and popularity on Spotify. Moreover, we aim to analyze whether Spotify popularity is associated with another metric of success, such as Billboard Hot 100 performance.
+
+Our main research question is: Is song duration associated with popularity on Spotify? The secondary dataset provides additional context as it allows us to compare the popularity on Spotify with chart performance of those songs that have appeared on the Billboard Hot 100. Note that the Billboard dataset does not include all the songs in the world, so our analysis will be limited to Spotify tracks that can be compared to the chart.
+
+All the analyses presented in the report are descriptive. Association between duration and popularity does not mean that song duration leads to popularity. There may be other factors like genre, artist recognition, release date, marketing, and playlist placement.
+
+The idea that streaming is making songs shorter has been discussed widely in the music industry. For example, [Fortune reported in 2019](https://fortune.com/2019/01/17/shorter-songs-spotify) that the average song on the Billboard Hot 100 had become about 20 seconds shorter over five years, and it connected this change to the economics of streaming, where artists are paid per stream. This background is why we want to check whether shorter songs actually tend to be more popular on a streaming platform.
+
+To answer our questions, we use the [Spotify Tracks Dataset](https://github.com/sai-chaitanya-reddy/spotify-tracks-dataset) and the [Billboard Hot 100 archive](https://github.com/utdata/rwd-billboard-data), which we joined by song title and artist. This analysis is important because artists, songwriters, and labels may change how they write and release music based on beliefs about what streaming rewards, so it is useful to test those beliefs with data. There are also ethical questions and limitations to consider: Spotify's popularity score is created by Spotify and its exact formula is not public, neither dataset is a random sample of all music, and our title-and-artist matching may leave out collaborations and alternate versions more often than solo releases. Because of this, our results should not be used to judge the value of any individual artist, genre, or song.
+
+:::
+
+::: {.card title="Research Questions"}
+
+**1. Is song duration associated with Spotify popularity?**
+
+**2. Is Spotify popularity associated with a song's best Billboard Hot 100 chart position?**
+
+**3. Is Spotify popularity associated with the number of weeks a song remains on the Billboard Hot 100?**
+
+![A vinyl record](https://commons.wikimedia.org/wiki/Special:FilePath/12in-Vinyl-LP-Record-Angle.jpg?width=500){width=60%}
+
+:::
+
+## Row {height=55% .tabset}
+
+::: {.card title="Data Context: Spotify Tracks — Data source and collection"}
+
+The first set of data comes from the [Spotify Tracks Dataset on GitHub](https://github.com/sai-chaitanya-reddy/spotify-tracks-dataset). The repository contains information about a total of 114,000 tracks having 20 columns of information. The README mentions that the data was gathered through Spotify's web API and mentions that the data publisher is the repository creator, Sai Chaitanya Reddy. Spotify is the name of the platform from which the data has been taken whereas the repository is where the data compiled into CSV form can be found. It has an open CSV and CC0 1.0 license which makes it available for use by others and allows them to look at it and use it in any way they want. There is also information at the level of each track, and audio features. One row corresponds to a track. Important fields are `track_name`, `artists`, `duration_ms`, `popularity`, and `track_genre`. In `duration_ms`, the time is measured in milliseconds. Popularity is scored by Spotify with values from 0 to 100. Track genres are provided in `track_genre`. We plan to use duration and popularity in the analysis of our research question, whereas track genre can be used for comparisons.
+
+The README does not state the exact year in which the tracks were pulled from the Spotify API, so the popularity scores reflect the time the data was collected rather than the time each song was released. The tracks are spread across 114 genres, which works out to about 1,000 tracks per genre on average, and the songs come from artists around the world rather than one country. A benefit of this sample is that it covers many genres, including smaller ones, so we can see songs that would never appear on a chart. A shortcoming is that the tracks were chosen by genre rather than randomly, so niche genres are likely over-represented compared to what people actually stream, and the sample cannot be assumed to represent all songs on Spotify.
+
+```{r}
+library(tidyverse)
+library(janitor)
+library(plotly)
+
+spotify_url <- "https://raw.githubusercontent.com/sai-chaitanya-reddy/spotify-tracks-dataset/main/spotify-tracks-dataset-detailed.csv"
+
+spotify_raw <- read_csv(spotify_url, show_col_types = FALSE)
+
+glimpse(spotify_raw)
+```
+
+:::
+
+::: {.card title="Data Context: Spotify Tracks — Relevant variables and data quality"}
+
+The most important variables in our analysis are `duration_ms` and `popularity`. `track_name` and `artists` will be used to try to match Billboard chart tracks. `track_genre` might be helpful in determining whether patterns vary by genre. Other audio features like danceability and energy might prove to be useful in future analyses, but are not required for the primary question.
+
+The repository claims that the published dataset has 114,000 rows, 20 columns, and no missing values. We will examine missing values and out-of-range values independently after importing the file, in addition to the information provided in the README. A value of zero or negative value for the duration of a song would not make sense. Similarly, any popularity value outside the 0-100 range would be inconsistent with the scale mentioned in the repository. Duplicate track records might exist if the same song has been entered in multiple genres. We will verify these issues in R.
+
+```{r}
+spotify_raw |>
+  summarize(
+    rows = n(),
+    missing_track_name = sum(is.na(track_name)),
+    missing_artists = sum(is.na(artists)),
+    missing_duration = sum(is.na(duration_ms)),
+    missing_popularity = sum(is.na(popularity)),
+    nonpositive_duration = sum(duration_ms <= 0, na.rm = TRUE),
+    popularity_out_of_range = sum(
+      popularity < 0 | popularity > 100,
+      na.rm = TRUE
+    )
+  )
+```
+
+:::
+
+::: {.card title="Data Context: Billboard Hot 100 — Data source and collection"}
+
+The second data source is the [archive of Billboard Hot 100 chart](https://github.com/utdata/rwd-billboard-data), particularly the [hot-100-current.csv file](https://raw.githubusercontent.com/utdata/rwd-billboard-data/main/data-out/hot-100-current.csv). The archive is hosted in the `utdata/rwd-billboard-data` GitHub repository. The description of the archive states that it archives Billboard Hot 100 charts starting from the first chart since its creation in 1958, as well as merging weekly chart records from various sources. The use of Billboard chart information, pre-existing Kaggle archive for older records, as well as supplemental records from other sources is stated as a way of filling the gaps. Thus, it is not an official Billboard chart file, but rather a compiled chart history dataset. The data consists of songs that made their way to the Billboard Hot 100 chart for a particular chart week. The reason why the same song appears in many rows is because the song remains on the chart for more than one week. The data consists of elements like chart week, title of the song, artist name, position of the song in the week, peak position of the song, and the weeks the song has been on the chart.
+
+The archive is maintained under the `utdata` GitHub account, which supports the [Reporting with Data in R](https://utdata.github.io/rwdir/) course materials from the University of Texas at Austin, while the chart rankings themselves are produced by Billboard. The data covers the United States, since the Hot 100 ranks songs based on U.S. sales, radio airplay, and streaming. A benefit of this sample is that it is a complete weekly record of the chart over a very long period, so it tells us a lot about commercially successful songs in the U.S. A shortcoming is that it only includes songs that reached the top 100, so it tells us nothing about songs that were moderately successful or popular outside the U.S.
+
+```{r}
+billboard_url <- "https://raw.githubusercontent.com/utdata/rwd-billboard-data/main/data-out/hot-100-current.csv"
+
+billboard_raw <- read_csv(billboard_url, show_col_types = FALSE)
+
+glimpse(billboard_raw)
+```
+
+:::
+
+::: {.card title="Data Context: Billboard Hot 100 — Relevant variables and data quality"}
+
+The variables we plan to use include `title` and `performer`, which are used to identify the song and performer, and `peak_pos` and `wks_on_chart`. `peak_pos` refers to the highest rank achieved, with smaller numbers meaning better ranking. `wks_on_chart` is the week number the song stayed on the chart. `chart_week` and `current_week` give the week’s date and its ranking.
+
+As noted in the archive documentation, there are more than 355,000 Hot 100 weekly records and there are some data inconsistencies in the archive. The data is not a list of unique songs as repeated weekly records are expected and valid. Prior to performing a join operation, we will first consolidate the repeated records such that each title-performer record only has one record. We will examine any missing values in our fields and chart variables. There may be songs that never appeared on the Hot 100 so these do not have matches in Billboard. This is not an indication of their lack of success.
+
+```{r}
+billboard_raw |>
+  summarize(
+    rows = n(),
+    missing_title = sum(is.na(title)),
+    missing_performer = sum(is.na(performer)),
+    missing_peak_position = sum(is.na(peak_pos)),
+    missing_weeks_on_chart = sum(is.na(wks_on_chart))
+  )
+```
+
+:::
+
+# Data Preparation
+
+## Row
+
+::: {.card title="Preparing the join"}
+
+There is no field with unique ID shared by both data sets. It will be attempted to join the data set using title and artists/performers of songs. Title and artists are called "track_name" and "artists" in Spotify data set while they are "title" and "performer" in the Billboard data set. To eliminate problems due to possible difference in case or punctuation, we will perform conversion to lower case as well as elimination of any trailing spaces and punctuation.
+
+Billboard has one record per song per each chart week so the song-performer combination might be repeated. We will summarize the song weeks information. The best result in charts ("best week") is the minimal value of "peak_pos". Also, the longest stay in charts will be determined as the maximal number of "wks_on_chart" for this particular song performer combination. Finally, we will apply the left join to include all songs from the Spotify data set into the result data set.
+
+:::
+
+::: {.card title="Cleaning and joining code"}
+
+```{r}
+spotify_clean <- spotify_raw |>
+  mutate(
+    song_key = track_name |>
+      str_to_lower() |>
+      str_squish() |>
+      str_replace_all("[[:punct:]]", ""),
+    artist_key = artists |>
+      str_to_lower() |>
+      str_squish() |>
+      str_replace_all("[[:punct:]]", "")
+  )
+
+billboard_clean <- billboard_raw |>
+  mutate(
+    song_key = title |>
+      str_to_lower() |>
+      str_squish() |>
+      str_replace_all("[[:punct:]]", ""),
+    artist_key = performer |>
+      str_to_lower() |>
+      str_squish() |>
+      str_replace_all("[[:punct:]]", "")
+  )
+
+billboard_song_summary <- billboard_clean |>
+  filter(
+    !is.na(song_key),
+    !is.na(artist_key)
+  ) |>
+  group_by(song_key, artist_key) |>
+  summarize(
+    best_chart_position = if (all(is.na(peak_pos))) NA_real_ else min(peak_pos, na.rm = TRUE),
+    weeks_on_chart = if (all(is.na(wks_on_chart))) NA_real_ else max(wks_on_chart, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+spotify_billboard_joined <- spotify_clean |>
+  left_join(
+    billboard_song_summary,
+    by = c("song_key", "artist_key")
+  )
+
+glimpse(spotify_billboard_joined)
+```
+
+:::
+
+::: {.card title="Evaluating the join"}
+
+The number and percentage of Spotify rows which have a Billboard match will be counted. This is crucial because a perfect title and artist match might fail to find matches due to differences in how artist collaborations, featured artists, versions, and song titles are written in the datasets. Standardization of capitalization and punctuation would help, but not all metadata differences could be sorted out this way. The actual match count from R will be used.
+
+```{r}
+join_match_summary <- spotify_billboard_joined |>
+  summarize(
+    spotify_rows_after_join = n(),
+    rows_with_billboard_match = sum(!is.na(best_chart_position)),
+    rows_without_billboard_match = sum(is.na(best_chart_position)),
+    percent_matched = mean(!is.na(best_chart_position)) * 100
+  )
+
+join_match_summary
+```
+
+The left join ensures that the Spotify records which are not present in the Billboard database are kept. So the absence of any value from Billboard does not imply that the song was unpopular. Rather it is possible that our Spotify data set has more than one record for the same track and we have kept all of them through our join. Our row counts after joining will give an idea about this issue.
+
+:::
+
+## Row
+
+::: {.card title="Data documentation and important variables"}
+
+This is explained in the README of the Spotify repository. It contains a brief feature description for all 20 features such as popularity, duration, genre, and audio features. The Billboard repository documentation and its chart-cleaning guide describe the weekly chart fields. The documentation is available through the [Spotify dataset README](https://github.com/sai-chaitanya-reddy/spotify-tracks-dataset) and the [Billboard archive documentation](https://github.com/utdata/rwd-billboard-data). The [Billboard chart cleaning guide](https://utdata.github.io/rwdir/billboard-cleaning.html) also helps explain the chart date, weekly position, title, performer, peak position, and weeks on chart.
+
+In terms of Billboard repository data, the weekly chart column fields are described in the documentation for this repository and in the guide to cleaning charts data.
+
+Among Spotify variables, `duration_ms` and `popularity` are the most significant because they directly relate to the main research question. `track_genre` could be interesting for finding out how this relationship varies by genre. `best_chart_position` and `weeks_on_chart` are the most interesting Billboard variables because they reflect performance on the chart.
+
+:::
+
+::: {.card title="Bias, limitations, and human rights considerations"}
+
+There are various ways our combined datasets can produce some forms of biases. First, the Spotify dataset is made up of collected songs rather than documented random sampling of all the songs on Spotify. Similarly, the billboard is not the random sampling from Spotify but a list of songs that have been charted and made it to the Hot 100 list. Therefore, this creates biases because the set is biased in favour of more chartable music as opposed to every type of music. There is limited information about who listens to which songs and other variables such as genre or demographic details of the listeners. Also, there is little information about the reason why a song is popular and about playlist marketing, context of listening, among others. Biases can happen if two songs are not considered matched because there may be collaborations between them, or other versions. Biases will also affect accountability and transparency. The data will be transparent if we explain how the dataset and the process of matching was done and why some songs did not match. This will help in being accountable.
+
+:::
+
+## Row
+
+::: {.card title="Action 1: Clean rows and create duration in minutes"}
+
+The following procedures will be conducted on the combined dataset to clean and explore the data. The procedures will ensure that the variables are ready for analysis and generate useful summary statistics for the research question. The original imported datasets will remain intact while new datasets will be generated.
+
+Duration is expressed in milliseconds and this measurement is not easy to interpret. We will add a variable in terms of minutes and drop those that have missing or implausible data on duration and popularity. The variables will be restricted to only positive duration and popularity ranging from 0 to 100 since these are the ranges specified by Spotify dataset documentation.
+
+```{r}
+spotify_analysis <- spotify_billboard_joined |>
+  filter(
+    !is.na(duration_ms),
+    !is.na(popularity),
+    duration_ms > 0,
+    popularity >= 0,
+    popularity <= 100
+  ) |>
+  mutate(
+    duration_minutes = duration_ms / 60000
+  )
+
+spotify_analysis |>
+  summarize(
+    rows_remaining = n(),
+    average_duration_minutes = mean(duration_minutes),
+    average_popularity = mean(popularity)
+  )
+```
+
+:::
+
+::: {.card title="Action 2: Create song-duration categories"}
+
+A categorical variable has been created in order to categorize short, medium, and long songs. In this particular report, short songs are those songs that are less than 3 minutes while medium is those songs ranging between 3 to under 5 minutes and long is those that range from 5 minutes and above.
+
+We need this conditional transformation because duration is a continuous number, and grouping songs into categories lets us compare the typical popularity of short, medium, and long songs directly. An alternative without this tool would be to only look at the scatter plot of raw durations, but with over 100,000 points it is hard to see whether one length group is more popular than another.
+
+```{r}
+spotify_analysis <- spotify_analysis |>
+  mutate(
+    duration_category = case_when(
+      duration_minutes < 3 ~ "Short",
+      duration_minutes < 5 ~ "Medium",
+      TRUE ~ "Long"
+    ),
+    duration_category = factor(
+      duration_category,
+      levels = c("Short", "Medium", "Long")
+    )
+  )
+
+spotify_analysis |>
+  count(duration_category)
+```
+
+:::
+
+::: {.card title="Action 3: Create a summary dataframe"}
+
+We calculate statistics for the cleaned data for each duration category. This will help us make a comparison between the average and median of popularity of short, medium, and long tracks. Average and number of songs in each category are calculated as well. Mentioning the mean and median will help us understand how extreme tracks affect the mean.x`
+
+```{r}
+duration_summary <- spotify_analysis |>
+  group_by(duration_category) |>
+  summarize(
+    number_of_tracks = n(),
+    average_duration = mean(duration_minutes),
+    median_duration = median(duration_minutes),
+    average_popularity = mean(popularity),
+    median_popularity = median(popularity),
+    .groups = "drop"
+  )
+
+duration_summary
+```
+
+:::
+
+# Q1: Duration and Popularity
+
+## Row {height=65%}
+
+::: {.card title="Action 4: Create a graph"}
+
+The graph below shows the relationship between song duration and Spotify popularity of the song. Here every dot is one track entry. We will use the scatter plot above to find out whether there is a trend where popularity increases, decreases, or stays constant with the increase in duration.
+
+```{r}
+ggplot(
+  spotify_analysis,
+  aes(x = duration_minutes, y = popularity)
+) +
+  geom_point(alpha = 0.15) +
+  geom_smooth(method = "loess", se = FALSE) +
+  labs(
+    title = "Song Duration and Spotify Popularity",
+    x = "Song duration (minutes)",
+    y = "Spotify popularity score",
+    caption = "Source: Spotify Tracks Dataset"
+  ) +
+  theme_minimal()
+```
+
+:::
+
+## Row {height=35%}
+
+::: {.card title="Correlation between duration and popularity"}
+
+To put a single number on the pattern in the scatter plot, we calculate a Spearman correlation coefficient between duration and popularity. The Spearman correlation is a summary statistic that ranges from -1 to 1 and measures how consistently one variable goes up (or down) as the other goes up, using the ranks of the values instead of the raw values. We use Spearman instead of the regular Pearson correlation because both durations and popularity scores are skewed and have extreme values, and ranks are less affected by those extremes. A value close to 0 means there is little to no association.
+
+```{r}
+q1_correlation <- spotify_analysis |>
+  summarize(
+    spearman_correlation = cor(duration_minutes, popularity, method = "spearman")
+  ) |>
+  pull(spearman_correlation)
+
+q1_correlation
+```
+
+:::
+
+# Q2: Popularity and Best Chart Position
+
+## Row {height=35%}
+
+::: {.card title="Additional comparison: Billboard performance"}
+
+In the case where there is a Billboard match for a track, we can do an analysis of Spotify popularity versus the best Billboard chart position. The smaller the chart position number, the better the peak position. This is exploratory because the Billboard set only has tracks that made the Hot 100 chart.
+
+```{r}
+billboard_matched <- spotify_analysis |>
+  filter(!is.na(best_chart_position))
+
+billboard_matched |>
+  summarize(
+    matched_tracks = n(),
+    average_spotify_popularity = mean(popularity),
+    average_best_chart_position = mean(best_chart_position),
+    average_weeks_on_chart = mean(weeks_on_chart, na.rm = TRUE)
+  )
+```
+
+:::
+
+::: {.card title="Correlation between popularity and best chart position"}
+
+We again use a Spearman correlation coefficient (explained on the Q1 page) to summarize the relationship. Because a smaller chart position is better, a negative correlation here would mean that songs with better peak positions tend to have higher Spotify popularity.
+
+```{r}
+q2_correlation <- billboard_matched |>
+  summarize(
+    spearman_correlation = cor(best_chart_position, popularity, method = "spearman")
+  ) |>
+  pull(spearman_correlation)
+
+q2_correlation
+```
+
+:::
+
+## Row {height=65%}
+
+::: {.card title="Spotify Popularity and Best Billboard Position"}
+
+The scatter plot below shows each matched track's best Billboard position against its Spotify popularity. The x-axis is reversed so that better chart positions are on the right, which means an upward trend in the smoothed line would show that better-charting songs are also more popular on Spotify.
+
+```{r}
+#Interactive
+q2_plot <- ggplot(billboard_matched, aes(x = best_chart_position, y = popularity)) +
+  geom_point(
+    aes(text = paste0(
+      "Song: ", track_name,
+      "<br>Artist: ", artists,
+      "<br>Best Billboard position: ", best_chart_position,
+      "<br>Weeks on chart: ", weeks_on_chart,
+      "<br>Spotify popularity: ", popularity
+    )),
+    alpha = 0.3
+  ) +
+  geom_smooth(method = "loess", se = FALSE) +
+  scale_x_reverse() +
+  labs(
+    title = "Spotify Popularity and Best Billboard Position",
+    x = "Best Billboard Hot 100 position (lower is better)",
+    y = "Spotify popularity score"
+  ) +
+  theme_minimal()
+
+ggplotly(q2_plot, tooltip = "text")
+```
+
+:::
+
+# Q3: Popularity and Weeks on Chart
+
+## Row {height=35%}
+
+::: {.card title="Grouping songs by weeks on the chart"}
+
+To answer our third question, we group the matched songs by how long they stayed on the Billboard Hot 100. We use a conditional transformation with `case_when()` because weeks on chart is a whole number with a very long tail (a few songs stay on the chart for over a year), and grouping lets us compare the popularity of short-lived hits with long-lasting hits in a boxplot. An alternative without this tool would be another scatter plot, but most songs are bunched at low week counts, which makes the pattern hard to see. We remove the few matched songs with no weeks value because they cannot be placed in a group.
+
+```{r}
+weeks_analysis <- billboard_matched |>
+  filter(!is.na(weeks_on_chart)) |>
+  mutate(
+    weeks_category = case_when(
+      weeks_on_chart < 10 ~ "Under 10 weeks",
+      weeks_on_chart < 20 ~ "10 to 19 weeks",
+      TRUE ~ "20 or more weeks"
+    ),
+    weeks_category = factor(
+      weeks_category,
+      levels = c("Under 10 weeks", "10 to 19 weeks", "20 or more weeks")
+    )
+  )
+```
+
+:::
+
+::: {.card title="Popularity summary by weeks on chart"}
+
+We summarize the number of tracks and the median popularity for each group and use `arrange()` to sort the groups from most to least popular, so it is easy to see which group has the highest typical Spotify popularity. We also calculate the Spearman correlation (explained on the Q1 page) between weeks on chart and popularity, where a positive value means songs that stayed longer on the chart tend to be more popular on Spotify.
+
+```{r}
+weeks_analysis |>
+  group_by(weeks_category) |>
+  summarize(
+    number_of_tracks = n(),
+    median_popularity = median(popularity),
+    .groups = "drop"
+  ) |>
+  arrange(desc(median_popularity))
+
+q3_correlation <- weeks_analysis |>
+  summarize(
+    spearman_correlation = cor(weeks_on_chart, popularity, method = "spearman")
+  ) |>
+  pull(spearman_correlation)
+
+q3_correlation
+```
+
+:::
+
+## Row {height=65%}
+
+::: {.card title="Spotify Popularity by Weeks on the Billboard Hot 100"}
+
+The boxplot below shows the distribution of Spotify popularity for each weeks-on-chart group. The line in the middle of each box is the median popularity, and the box covers the middle half of the songs. If the boxes move upward from left to right, it suggests that songs that stayed on the chart longer also tend to be more popular on Spotify. Color is used to tell the three groups apart.
+
+```{r}
+ggplot(
+  weeks_analysis,
+  aes(x = weeks_category, y = popularity, fill = weeks_category)
+) +
+  geom_boxplot() +
+  labs(
+    title = "Spotify Popularity by Weeks on the Billboard Hot 100",
+    x = "Weeks on the Billboard Hot 100",
+    y = "Spotify popularity score",
+    fill = "Weeks on chart"
+  ) +
+  theme_minimal()
+```
+
+:::
+
+# Coding Notes
+
+## Row
+
+::: {.card title="Coding notes"}
+
+We used R and the tidyverse packages to import, inspect, clean, join, summarize, and visualize the datasets. We used `readr` to load CSV files, `dplyr` functions such as `mutate()`, `filter()`, `group_by()`, `summarize()`, and `left_join()` to prepare the data, and `ggplot2` to create visualizations. We also consulted the public documentation for both datasets to understand their variables and limitations. The main resources were the [Spotify dataset repository](https://github.com/sai-chaitanya-reddy/spotify-tracks-dataset), the [Billboard archive repository](https://github.com/utdata/rwd-billboard-data), and the [Billboard chart cleaning guide](https://utdata.github.io/rwdir/billboard-cleaning.html).
+
+:::
+
+::: {.card title="Basic and intermediate/novel tools used"}
+
+**Basic tools:** We used `mutate()` to create the matching keys, duration in minutes, and the duration and weeks categories; `filter()` to remove implausible rows and keep only Billboard-matched songs; `summarize()` to collapse weekly chart rows to one row per song and to calculate summary statistics; and `arrange()` to sort the weeks-on-chart groups by median popularity.
+
+**Intermediate: Conditional Transformation.** We used `case_when()` to create the duration categories (Q1) and the weeks-on-chart categories (Q3). We explain on those cards why the transformation was needed and what the alternative would have been.
+
+**Novel: Strings.** We used `str_to_lower()`, `str_squish()`, and `str_replace_all()` to clean song titles and artist names into matching keys. The benefit is that the join can match songs even when capitalization, spacing, or punctuation is written differently in the two datasets; without this, many songs that are actually the same would not have matched and we would have had very little Billboard data for Q2 and Q3.
+
+**Novel: Summary Stats.** We calculated Spearman correlation coefficients with `cor(method = "spearman")` for all three questions. The benefit is that it gives one number for the strength and direction of each relationship, which is much easier to compare across questions than judging scatter plots and boxplots by eye.
+
+:::
+
+::: {.card title="Tools not covered in class"}
+
+`str_squish()` and `str_replace_all()` with `"[[:punct:]]"`: These solve the problem of extra spaces and punctuation differences in song titles and artist names, which would stop the join from matching the same song. We learned how to use them by reading the stringr documentation and its regular expressions guide.
+
+`scale_x_reverse()`: This flips the x-axis so that better (smaller) chart positions appear on the right, which makes the Q2 graph easier to read; we could not do this with the default axis settings we practiced in class. We learned it from the ggplot2 documentation on position scales.
+
+`geom_smooth(method = "loess")`: This adds a smoothed trend line on top of a scatter plot, which helps show the overall pattern when there are too many points to see it by eye. We learned it from the ggplot2 documentation for `geom_smooth()`.
+
+`cor(method = "spearman")`: This calculates a rank-based correlation coefficient, which gives a single number for the strength and direction of a relationship; we did not calculate correlations in class. We learned it from the R help page for `cor()` (`?cor`).
+
+`if (all(is.na(...))) NA_real_ else ...` inside `summarize()`: This prevents `min()` and `max()` from returning infinite values with a warning when every value for a song is missing. We learned this pattern by searching the warning message and reading R help pages.
+
+Quarto dashboard cards (`::: {.card title="..."}`) and row heights (`{height=...}`): These let us combine our written explanation and code in one titled card and control how much space each row takes up. We learned these from the Quarto dashboards documentation.
+
+:::
+
+# Conclusion
+
+## Row {height=30%}
+
+::: {.card title="Summary of results"}
+
+This table collects the Spearman correlation for each research question so the results can be compared side by side. We also create a small helper function that turns each correlation into a description of its strength, using common cutoffs (under 0.1 is very weak, under 0.3 is weak, under 0.5 is moderate, and 0.5 or more is strong), so that the wording in our conclusion matches the numbers.
+
+```{r}
+describe_strength <- function(r) {
+  case_when(
+    abs(r) < 0.1 ~ "very weak",
+    abs(r) < 0.3 ~ "weak",
+    abs(r) < 0.5 ~ "moderate",
+    TRUE ~ "strong"
+  )
+}
+
+tibble(
+  question = c(
+    "Q1: Duration vs. popularity",
+    "Q2: Best chart position vs. popularity",
+    "Q3: Weeks on chart vs. popularity"
+  ),
+  spearman_correlation = round(c(q1_correlation, q2_correlation, q3_correlation), 3),
+  strength = describe_strength(c(q1_correlation, q2_correlation, q3_correlation))
+)
+```
+
+:::
+
+## Row {height=70%}
+
+::: {.card title="Conclusion and takeaways"}
+
+Our first takeaway is about our main question, whether song duration is associated with Spotify popularity. The Spearman correlation between duration and popularity was `r round(q1_correlation, 3)`, which is a `r describe_strength(q1_correlation)` association, where `r if (q1_correlation < 0) "longer songs tended to be slightly less popular" else "longer songs tended to be slightly more popular"`. Together with the scatter plot and the duration-category summary, this suggests that song length on its own tells us `r if (abs(q1_correlation) < 0.3) "very little" else "a meaningful amount"` about how popular a song is on Spotify, even though the industry often claims that streaming rewards shorter songs.
+
+Our second and third takeaways are about how Spotify popularity relates to Billboard success. For the matched songs, the correlation between best chart position and popularity was `r round(q2_correlation, 3)` (`r describe_strength(q2_correlation)`). Because a smaller position is better, this means that songs with better peak positions tended to have `r if (q2_correlation < 0) "higher" else "lower"` Spotify popularity. The correlation between weeks on the chart and popularity was `r round(q3_correlation, 3)` (`r describe_strength(q3_correlation)`), meaning that songs that stayed on the Hot 100 longer tended to be `r if (q3_correlation > 0) "more" else "less"` popular on Spotify, which can also be seen in the boxplot. Overall, these results answer our big picture questions by showing how closely, or how loosely, success on Spotify lines up with song length and with traditional chart success.
+
+We believe our analysis is more likely to underestimate the relationship between chart success and Spotify popularity than to overestimate it. Spotify popularity reflects how much a song was being streamed when the data was collected, so older Hot 100 hits from before streaming may have low popularity today even though they were very successful, which weakens the relationship. Our exact title-and-artist matching also misses many collaborations and alternate versions, so the matched songs are not a random set of hits. For duration, our estimate may not represent all of Spotify because the dataset was built by genre, which gives niche genres the same weight as mainstream ones, and some songs appear more than once because they are listed in several genres. In the future, we would like to use fuzzy matching to match more songs, add release year so we can compare songs from the same era, and look at the relationship within each genre to see whether duration matters more in some styles of music than others.
+
+:::
+
+# Group Information
+
+## Row {height=40%}
+
+::: {.card title="Project and group overview"}
+
+Our group is investigating whether song duration is associated with popularity on Spotify and whether Spotify popularity is related to Billboard Hot 100 chart performance. We are interested in this topic because music is part of everyday life, and listeners often discuss whether modern songs are becoming shorter. We want to use data to examine these claims rather than relying only on opinions.
+
+Our lab section is Section AB, Tuesday from 11:30 a.m. to 12:20 p.m. Our Teaching Assistant is Tiffany Guan.
+
+:::
+
+::: {.card title="Communication and collaboration"}
+
+We primarily communicate face-to-face and through texts. As we are roommates and have the same class schedule, we can meet face-to-face to work on the project and ask any questions that arise along the way. Our plan is to share responsibilities, exchange ideas, help each other learn course material, and review each other’s work. In case one member is unavailable for a meeting or falls behind, we will communicate with each other and make sure that the other member is up to date. If we are unable to solve our dispute, we will consult our TA.
+
+:::
+
+## Row {height=60%}
+
+::: {.card title="Rajeev Eaga"}
+
+Rajeev Eaga is affiliated with the University of Washington. He is interested in exploring music trends and using data to better understand patterns in popularity and chart performance. He is also interested in learning how informatics and data analysis can be applied to real-world questions.
+
+**UW email:** [reaga2@uw.edu](mailto:reaga2@uw.edu)
+
+:::
+
+::: {.card title="Arunim Goyal"}
+
+Arunim Goyal is affiliated with the University of Washington. He is interested in understanding how data can be used to investigate everyday topics, especially related to technology. Through this project, he hopes to strengthen his skills in data cleaning, joining datasets, visualization, and communicating findings.
+
+**UW email:** [agoyal25@uw.edu](mailto:agoyal25@uw.edu)
+
+:::
